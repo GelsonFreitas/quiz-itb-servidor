@@ -1,8 +1,11 @@
 // Servidor de confirmação do Pix — Quiz ITB Learning
 // R$ 5,60, só Pix, sem cartão.
-// Fluxo: quiz gera attempt=quiz-itb-learning-XXXX, cria a preferência
-// com esse attempt como external_reference, a pessoa paga no Mercado Pago,
-// o Mercado Pago avisa este servidor em /webhook/mercadopago, o servidor
+// Fluxo (Pix direto, sem login no Mercado Pago): quiz gera
+// attempt=quiz-itb-learning-XXXX, chama POST /api/create-pix com esse
+// attempt e o e-mail de quem faz o quiz; o servidor cria o Pix no
+// Mercado Pago e devolve QR Code + Pix copia e cola para a página mostrar.
+// A pessoa paga no app do banco dela, sem abrir checkout nem fazer login.
+// O Mercado Pago avisa este servidor em /webhook/mercadopago, o servidor
 // confere o pagamento DIRETO na API do Mercado Pago (não confia no aviso
 // sozinho) e só marca como liberado se status=approved, valor=5.60,
 // moeda=BRL e external_reference for do quiz. O quiz pergunta em
@@ -99,6 +102,55 @@ app.post('/api/create-preference', async (req, res) => {
     const data = await r.json();
     if (!r.ok) return res.status(r.status).json({ error: 'Mercado Pago recusou a preferência', detail: data });
     res.json({ preference_id: data.id, init_point: data.init_point, external_reference: attempt });
+  } catch (e) {
+    res.status(500).json({ error: 'Falha ao falar com o Mercado Pago', detail: String(e) });
+  }
+});
+
+// Cria um Pix direto no Mercado Pago (sem checkout, sem login do cliente).
+// Devolve o QR Code e o Pix copia e cola para a página do quiz mostrar.
+// Corpo: { "attempt": "quiz-itb-learning-XXXX", "email": "e-mail de quem faz o quiz" }
+// Resposta: { payment_id, qr_code, qr_code_base64, expires_at, external_reference }
+// O pagamento fica pending até a pessoa pagar; o webhook confirma depois.
+app.post('/api/create-pix', async (req, res) => {
+  const attempt = String((req.body && req.body.attempt) || '');
+  const email = String((req.body && req.body.email) || '').trim();
+  if (!attempt.startsWith('quiz-itb-learning-')) {
+    return res.status(400).json({ error: 'attempt inválido: use quiz-itb-learning-XXXX' });
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'email válido é obrigatório para gerar o Pix' });
+  }
+  if (!MP_ACCESS_TOKEN) return res.status(500).json({ error: 'MP_ACCESS_TOKEN não configurado no servidor' });
+  const body = {
+    transaction_amount: PRICE,
+    payment_method_id: 'pix',
+    description: 'Quiz ITB Learning - Resultado do teste de personalidade',
+    external_reference: attempt,
+    payer: { email },
+    notification_url: `${PUBLIC_BASE_URL}/webhook/mercadopago`,
+  };
+  try {
+    const r = await fetch('https://api.mercadopago.com/v1/payments', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${MP_ACCESS_TOKEN}`,
+        'Content-Type': 'application/json',
+        'X-Idempotency-Key': attempt,
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (!r.ok) return res.status(r.status).json({ error: 'Mercado Pago recusou o Pix', detail: data });
+    const td = (data.point_of_interaction && data.point_of_interaction.transaction_data) || {};
+    if (!td.qr_code) return res.status(500).json({ error: 'Mercado Pago não devolveu o QR Code do Pix' });
+    res.json({
+      payment_id: String(data.id),
+      qr_code: td.qr_code,
+      qr_code_base64: td.qr_code_base64 || null,
+      expires_at: data.date_of_expiration || null,
+      external_reference: attempt,
+    });
   } catch (e) {
     res.status(500).json({ error: 'Falha ao falar com o Mercado Pago', detail: String(e) });
   }
