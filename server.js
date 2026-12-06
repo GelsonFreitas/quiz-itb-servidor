@@ -14,6 +14,7 @@
 // Nunca coloque o Access Token no código. Ele vai em variável de ambiente
 // MP_ACCESS_TOKEN na hospedagem. Nunca mostre o token em log ou resposta.
 const express = require('express');
+const nodemailer = require('nodemailer');
 const fs = require('fs');
 const path = require('path');
 
@@ -153,6 +154,48 @@ app.post('/api/create-pix', async (req, res) => {
     });
   } catch (e) {
     res.status(500).json({ error: 'Falha ao falar com o Mercado Pago', detail: String(e) });
+  }
+});
+
+// Envia o relatório por e-mail depois do Pix aprovado.
+// Corpo: { "attempt": "quiz-itb-learning-XXXX", "email": "...", "report": "texto do relatório" }
+// Só envia se a tentativa estiver liberada (unlocked) no servidor.
+// Precisa das variáveis GMAIL_USER e GMAIL_APP_PASSWORD na hospedagem:
+// GMAIL_USER é o e-mail que envia (ex.: fugaurbanasp@gmail.com) e
+// GMAIL_APP_PASSWORD é a senha de app do Google, gerada na conta com
+// verificação em duas etapas — nunca a senha normal do Gmail, nunca no código.
+app.post('/api/send-report', async (req, res) => {
+  const attempt = String((req.body && req.body.attempt) || '');
+  const email = String((req.body && req.body.email) || '').trim();
+  const report = String((req.body && req.body.report) || '').slice(0, 50000);
+  if (!attempt.startsWith('quiz-itb-learning-')) {
+    return res.status(400).json({ error: 'attempt inválido' });
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'email válido é obrigatório' });
+  }
+  if (!report) return res.status(400).json({ error: 'relatório vazio' });
+  const unlocks = loadUnlocks();
+  if (!unlocks[attempt] || unlocks[attempt].status !== 'approved') {
+    return res.status(403).json({ error: 'pagamento ainda não confirmado para esta tentativa' });
+  }
+  if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
+    return res.status(500).json({ error: 'envio de e-mail não configurado no servidor (GMAIL_USER / GMAIL_APP_PASSWORD)' });
+  }
+  try {
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD },
+    });
+    await transporter.sendMail({
+      from: `"ITB Learning" <${process.env.GMAIL_USER}>`,
+      to: email,
+      subject: 'Seu relatório — Quiz ITB Learning',
+      text: `Olá!\n\nAqui está o seu relatório do Quiz ITB Learning.\n\n${report}\n\nObrigado por fazer o teste!\nITB Learning`,
+    });
+    res.json({ sent: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Falha ao enviar o e-mail', detail: String(e) });
   }
 });
 
