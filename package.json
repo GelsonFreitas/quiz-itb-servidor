@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.21.2"},"description":"Servidor que confirma o Pix do Quiz ITB Learning no Mercado Pago e libera o resultado só depois do pagamento aprovado.","engines":{"node":">=20"},"main":"server.js","name":"quiz-itb-servidor-confirmacao-pix","scripts":{"start":"node server.js"},"version":"1.0.0"}

@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: quiz-itb-confirmacao-pix
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: MP_ACCESS_TOKEN
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: PUBLIC_QUIZ_URL
+        sync: false
