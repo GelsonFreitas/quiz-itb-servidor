@@ -14,7 +14,6 @@
 // Nunca coloque o Access Token no código. Ele vai em variável de ambiente
 // MP_ACCESS_TOKEN na hospedagem. Nunca mostre o token em log ou resposta.
 const express = require('express');
-const nodemailer = require('nodemailer');
 const fs = require('fs');
 const path = require('path');
 
@@ -191,10 +190,11 @@ app.post('/api/create-pix', async (req, res) => {
 // Envia o relatório por e-mail depois do Pix aprovado.
 // Corpo: { "attempt": "quiz-itb-learning-XXXX", "email": "...", "report": "texto do relatório" }
 // Só envia se a tentativa estiver liberada (unlocked) no servidor.
-// Precisa das variáveis GMAIL_USER e GMAIL_APP_PASSWORD na hospedagem:
-// GMAIL_USER é o e-mail que envia (ex.: fugaurbanasp@gmail.com) e
-// GMAIL_APP_PASSWORD é a senha de app do Google, gerada na conta com
-// verificação em duas etapas — nunca a senha normal do Gmail, nunca no código.
+// Usa a API do Resend por HTTPS (https://api.resend.com/emails), porque
+// o Render bloqueia a saída SMTP do Gmail (portas 587 e 465 deram
+// "Connection timeout" em 2026-12-06). Precisa da variável
+// RESEND_API_KEY na hospedagem — nunca a chave no código.
+// O remetente é o domínio gratuito do Resend; o nome que aparece é ITB Learning.
 app.post('/api/send-report', async (req, res) => {
   const attempt = String((req.body && req.body.attempt) || '');
   const email = String((req.body && req.body.email) || '').trim();
@@ -210,25 +210,27 @@ app.post('/api/send-report', async (req, res) => {
   if (!unlocks[attempt] || unlocks[attempt].status !== 'approved') {
     return res.status(403).json({ error: 'pagamento ainda não confirmado para esta tentativa' });
   }
-  if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
-    return res.status(500).json({ error: 'envio de e-mail não configurado no servidor (GMAIL_USER / GMAIL_APP_PASSWORD)' });
+  if (!process.env.RESEND_API_KEY) {
+    return res.status(500).json({ error: 'envio de e-mail não configurado no servidor (RESEND_API_KEY)' });
   }
   try {
-    const transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 465,
-      secure: true,
-      auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 20000,
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: 'ITB Learning <onboarding@resend.dev>',
+        to: [email],
+        subject: 'Seu relatório — Quiz ITB Learning',
+        text: `Olá!\n\nAqui está o seu relatório do Quiz ITB Learning.\n\n${report}\n\nObrigado por fazer o teste!\nITB Learning`,
+      }),
     });
-    await transporter.sendMail({
-      from: `"ITB Learning" <${process.env.GMAIL_USER}>`,
-      to: email,
-      subject: 'Seu relatório — Quiz ITB Learning',
-      text: `Olá!\n\nAqui está o seu relatório do Quiz ITB Learning.\n\n${report}\n\nObrigado por fazer o teste!\nITB Learning`,
-    });
+    if (!r.ok) {
+      const detail = await r.text();
+      return res.status(500).json({ error: 'Falha ao enviar o e-mail', detail });
+    }
     res.json({ sent: true });
   } catch (e) {
     res.status(500).json({ error: 'Falha ao enviar o e-mail', detail: String(e) });
