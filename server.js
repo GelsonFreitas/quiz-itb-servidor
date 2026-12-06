@@ -217,6 +217,9 @@ app.post('/api/send-report', async (req, res) => {
     const transporter = nodemailer.createTransport({
       service: 'gmail',
       auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
     });
     await transporter.sendMail({
       from: `"ITB Learning" <${process.env.GMAIL_USER}>`,
