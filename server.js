@@ -61,13 +61,44 @@ app.get('/health', (req, res) => res.json({ ok: true }));
 
 // Quiz pergunta aqui, de tempos em tempos, se já pode liberar.
 // Exemplo: GET /api/status?attempt=quiz-itb-learning-e4377ddf
-app.get('/api/status', (req, res) => {
+// Se não houver liberação salva, confere DIRETO na API do Mercado Pago
+// por external_reference: isso recupera pagamentos cujo webhook se perdeu
+// e sobrevive a reinício/redeploy do servidor, que apaga o arquivo local
+// de liberações no plano gratuito do Render.
+app.get('/api/status', async (req, res) => {
   const attempt = String(req.query.attempt || '');
   if (!attempt.startsWith('quiz-itb-learning-')) {
     return res.status(400).json({ error: 'attempt inválido' });
   }
   const unlocks = loadUnlocks();
-  const u = unlocks[attempt];
+  let u = unlocks[attempt];
+  if ((!u || u.status !== 'approved') && MP_ACCESS_TOKEN) {
+    try {
+      const r = await fetch(`https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(attempt)}`, {
+        headers: { Authorization: `Bearer ${MP_ACCESS_TOKEN}` },
+      });
+      if (r.ok) {
+        const data = await r.json();
+        const p = (data.results || []).find(
+          (x) => x.status === 'approved' && Number(x.transaction_amount) === PRICE && x.currency_id === 'BRL'
+        );
+        if (p) {
+          u = {
+            status: 'approved',
+            payment_id: String(p.id),
+            amount: Number(p.transaction_amount),
+            currency: p.currency_id,
+            paid_at: p.date_approved || new Date().toISOString(),
+          };
+          unlocks[attempt] = u;
+          saveUnlocks(unlocks);
+          console.log('status: liberação recuperada na API', attempt, p.id);
+        }
+      }
+    } catch (e) {
+      console.error('status: falha ao conferir na API', String(e));
+    }
+  }
   res.json({ attempt, unlocked: Boolean(u && u.status === 'approved'), payment_id: u ? u.payment_id : null });
 });
 
