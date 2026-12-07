@@ -190,11 +190,15 @@ app.post('/api/create-pix', async (req, res) => {
 // Envia o relatório por e-mail depois do Pix aprovado.
 // Corpo: { "attempt": "quiz-itb-learning-XXXX", "email": "...", "report": "texto do relatório" }
 // Só envia se a tentativa estiver liberada (unlocked) no servidor.
-// Usa a API do Resend por HTTPS (https://api.resend.com/emails), porque
-// o Render bloqueia a saída SMTP do Gmail (portas 587 e 465 deram
-// "Connection timeout" em 2026-12-06). Precisa da variável
-// RESEND_API_KEY na hospedagem — nunca a chave no código.
-// O remetente é o domínio gratuito do Resend; o nome que aparece é ITB Learning.
+// Usa a API do SendGrid por HTTPS (https://api.sendgrid.com/v3/mail/send),
+// porque o Render bloqueia a saída SMTP do Gmail (portas 587 e 465 deram
+// "Connection timeout" em 2026-12-06) e o plano grátis do Resend só deixa
+// enviar para o próprio e-mail da conta — para enviar aos clientes seria
+// preciso verificar um domínio, e o itbackbone.info já não é válido.
+// No SendGrid o remetente é o próprio e-mail da ITB (Single Sender
+// Verification, sem domínio): itblearning.contato@gmail.com precisa estar
+// verificado como remetente no painel do SendGrid. Precisa da variável
+// SENDGRID_API_KEY na hospedagem — nunca a chave no código.
 app.post('/api/send-report', async (req, res) => {
   const attempt = String((req.body && req.body.attempt) || '');
   const email = String((req.body && req.body.email) || '').trim();
@@ -210,21 +214,21 @@ app.post('/api/send-report', async (req, res) => {
   if (!unlocks[attempt] || unlocks[attempt].status !== 'approved') {
     return res.status(403).json({ error: 'pagamento ainda não confirmado para esta tentativa' });
   }
-  if (!process.env.RESEND_API_KEY) {
-    return res.status(500).json({ error: 'envio de e-mail não configurado no servidor (RESEND_API_KEY)' });
+  if (!process.env.SENDGRID_API_KEY) {
+    return res.status(500).json({ error: 'envio de e-mail não configurado no servidor (SENDGRID_API_KEY)' });
   }
   try {
-    const r = await fetch('https://api.resend.com/emails', {
+    const r = await fetch('https://api.sendgrid.com/v3/mail/send', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: 'ITB Learning <onboarding@resend.dev>',
-        to: [email],
+        personalizations: [{ to: [{ email }] }],
+        from: { email: 'itblearning.contato@gmail.com', name: 'ITB Learning' },
         subject: 'Seu relatório — Quiz ITB Learning',
-        text: `Olá!\n\nAqui está o seu relatório do Quiz ITB Learning.\n\n${report}\n\nObrigado por fazer o teste!\nITB Learning`,
+        content: [{ type: 'text/plain', value: `Olá!\n\nAqui está o seu relatório do Quiz ITB Learning.\n\n${report}\n\nObrigado por fazer o teste!\nITB Learning` }],
       }),
     });
     if (!r.ok) {
